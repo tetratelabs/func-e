@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,7 +21,6 @@ import (
 	"github.com/tetratelabs/func-e/internal/admin"
 	"github.com/tetratelabs/func-e/internal/globals"
 	"github.com/tetratelabs/func-e/internal/test"
-	"github.com/tetratelabs/func-e/internal/test/httptest"
 	"github.com/tetratelabs/func-e/internal/version"
 )
 
@@ -74,7 +74,7 @@ func TestUntarEnvoyError(t *testing.T) {
 			dst := filepath.Join(t.TempDir(), "dst")
 			url := version.TarballURL("http://" + admin.ServerAddr + "/file.tar.gz")
 
-			err := untarEnvoy(t.Context(), httptest.HTTPClient(tt.handler), dst, url, tt.sha256Sum, globals.DefaultDevUserAgent)
+			err := untarEnvoy(t.Context(), httptest.NewTestServer(t, tt.handler).Client(), dst, url, tt.sha256Sum, globals.DefaultDevUserAgent)
 			expectedErr := strings.ReplaceAll(tt.expectedErr, "$URL", string(url))
 			require.EqualError(t, err, expectedErr)
 		})
@@ -92,7 +92,7 @@ func TestUntarEnvoy(t *testing.T) {
 		written, _ = w.Write(tarball)
 	})
 
-	err := untarEnvoy(t.Context(), httptest.HTTPClient(handler), tempDir, version.TarballURL("http://"+admin.ServerAddr), tarballSHA256sum, globals.DefaultDevUserAgent)
+	err := untarEnvoy(t.Context(), httptest.NewTestServer(t, handler).Client(), tempDir, version.TarballURL("http://"+admin.ServerAddr), tarballSHA256sum, globals.DefaultDevUserAgent)
 	require.NoError(t, err)
 	require.Equal(t, len(tarball), written)
 	require.FileExists(t, filepath.Join(tempDir, binEnvoy))
@@ -262,7 +262,7 @@ func setupInstallTest(t *testing.T, v version.PatchVersion) *installTest {
 		Out:              new(bytes.Buffer),
 		Platform:         globals.DefaultPlatform,
 		EnvoyPath:        filepath.Join(homeDir, "envoy-versions", v.String(), binEnvoy),
-		HTTPClient:       httptest.HTTPClient(handler),
+		HTTPClient:       httptest.NewTestServer(t, handler).Client(),
 	}
 	setup.GetEnvoyVersions = NewGetVersions(setup.HTTPClient, setup.EnvoyVersionsURL, setup.UserAgent)
 	return setup
@@ -277,14 +277,14 @@ func TestInstallIfNeeded_InterruptedDownload(t *testing.T) {
 
 	// Serve a truncated tarball to simulate the connection dropping mid-download.
 	versionsHandler := test.NewEnvoyVersionsHandler(t, "http://"+admin.ServerAddr, version.LastKnownEnvoy)
-	o.HTTPClient = httptest.HTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	o.HTTPClient = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if filepath.Ext(r.URL.Path) == ".json" {
 			versionsHandler.ServeHTTP(w, r)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
 		w.Write(tarball[:len(tarball)/2])
-	}))
+	})).Client()
 	o.GetEnvoyVersions = NewGetVersions(o.HTTPClient, o.EnvoyVersionsURL, o.UserAgent)
 
 	_, err := InstallIfNeeded(o.ctx, &o.GlobalOpts)
@@ -297,7 +297,7 @@ func TestInstallIfNeeded_InterruptedDownload(t *testing.T) {
 	require.Empty(t, staged, "the staging directory must be removed on failure")
 
 	// With a healthy upstream, the retry must download instead of reusing a partial install.
-	o.HTTPClient = httptest.HTTPClient(versionsHandler)
+	o.HTTPClient = httptest.NewTestServer(t, versionsHandler).Client()
 	o.GetEnvoyVersions = NewGetVersions(o.HTTPClient, o.EnvoyVersionsURL, o.UserAgent)
 	o.Out = new(bytes.Buffer)
 	envoyPath, err := InstallIfNeeded(o.ctx, &o.GlobalOpts)

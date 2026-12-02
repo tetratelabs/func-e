@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -17,15 +18,14 @@ import (
 
 	"github.com/tetratelabs/func-e/internal/admin"
 	"github.com/tetratelabs/func-e/internal/globals"
-	"github.com/tetratelabs/func-e/internal/test/httptest"
 )
 
 func TestHttpGet_AddsUserAgent(t *testing.T) {
 	actualUserAgent := ""
-	client := httptest.HTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actualUserAgent = r.Header.Get(userAgentHeader)
 		w.WriteHeader(http.StatusOK)
-	}))
+	})).Client()
 
 	res, err := httpGet(t.Context(), client, "http://"+admin.ServerAddr+"/", globals.DefaultDevUserAgent)
 	require.NoError(t, err)
@@ -116,7 +116,7 @@ func TestHttpGet_RetryDecisions(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				// Count requests that reach the server (past the dial stage).
 				requests := 0
-				ts := httptest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				ts := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					requests++
 					w.WriteHeader(http.StatusOK)
 				}))

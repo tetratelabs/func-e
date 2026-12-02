@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,6 @@ import (
 
 	"github.com/tetratelabs/func-e/internal/admin"
 	internalapi "github.com/tetratelabs/func-e/internal/api"
-	"github.com/tetratelabs/func-e/internal/test/httptest"
 )
 
 func TestSafeStartupHook(t *testing.T) {
@@ -168,11 +168,11 @@ func TestCollectConfigDump(t *testing.T) {
 
 			actualPath := ""
 			actualQuery := ""
-			client, err := admin.NewAdminClientForURL("http://"+admin.ServerAddr, httptest.HTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			client, err := admin.NewAdminClientForURL("http://"+admin.ServerAddr, httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				actualPath = r.URL.Path
 				actualQuery = r.URL.RawQuery
 				tt.handler(w, r)
-			})))
+			})).Client())
 			require.NoError(t, err)
 
 			err = collectConfigDump(ctx, client, tempDir)
@@ -185,9 +185,9 @@ func TestCollectConfigDump(t *testing.T) {
 				content, err := os.ReadFile(configPath)
 				require.NoError(t, err)
 				require.JSONEq(t, `{"configs": [{"@type": "type.googleapis.com/envoy.admin.v3.EndpointsConfigDump"}]}`, string(content))
+				require.Equal(t, "/config_dump", actualPath)
+				require.Equal(t, "include_eds", actualQuery)
 			}
-			require.Equal(t, "/config_dump", actualPath)
-			require.Equal(t, "include_eds", actualQuery)
 		})
 	}
 }
@@ -225,10 +225,10 @@ func TestCopyURLToFile(t *testing.T) {
 			}
 
 			actualMethod := ""
-			client := httptest.HTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			client := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				actualMethod = r.Method
 				tt.handler(w, r)
-			}))
+			})).Client()
 			url := "http://" + admin.ServerAddr
 			err := copyURLToFile(t.Context(), client, url, filePath)
 
@@ -254,7 +254,7 @@ func TestCopyURLToFile_InvalidURL(t *testing.T) {
 	tempDir := t.TempDir()
 	filePath := filepath.Join(tempDir, "test.txt")
 
-	err := copyURLToFile(t.Context(), httptest.HTTPClient(http.NotFoundHandler()), "://invalid-url", filePath)
+	err := copyURLToFile(t.Context(), httptest.NewTestServer(t, http.NotFoundHandler()).Client(), "://invalid-url", filePath)
 	require.Error(t, err)
 	require.EqualError(t, err, "could not create request ://invalid-url: parse \"://invalid-url\": missing protocol scheme")
 }
@@ -332,7 +332,7 @@ func TestCopyURLTo(t *testing.T) {
 			}
 			var buf bytes.Buffer
 			dst := &errCloser{Writer: &buf, err: tt.closeErr}
-			client := httptest.HTTPClient(tt.handler)
+			client := httptest.NewTestServer(t, tt.handler).Client()
 
 			err := copyURLTo(ctx, client, url, dst)
 			if tt.expectedErr != "" {
