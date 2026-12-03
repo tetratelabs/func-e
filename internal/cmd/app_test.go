@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/http/httptest"
 	"os/user"
 	"path/filepath"
 	"testing"
@@ -19,7 +20,6 @@ import (
 	"github.com/tetratelabs/func-e/internal/envoy"
 	"github.com/tetratelabs/func-e/internal/globals"
 	"github.com/tetratelabs/func-e/internal/test"
-	"github.com/tetratelabs/func-e/internal/test/httptest"
 	"github.com/tetratelabs/func-e/internal/version"
 )
 
@@ -403,7 +403,7 @@ func setupTest(t *testing.T) *globals.GlobalOpts {
 
 	baseURL := "http://" + admin.ServerAddr
 	handler := test.NewEnvoyVersionsHandler(t, baseURL, version.LastKnownEnvoy)
-	result.HTTPClient = httptest.HTTPClient(handler)
+	result.HTTPClient = httptest.NewTestServer(t, handler).Client()
 	result.EnvoyVersionsURL = baseURL + "/envoy-versions.json"
 	result.GetEnvoyVersions = envoy.NewGetVersions(result.HTTPClient, result.EnvoyVersionsURL, result.UserAgent)
 	return &result

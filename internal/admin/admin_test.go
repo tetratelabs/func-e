@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path"
@@ -20,8 +21,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/tetratelabs/func-e/internal/test/httptest"
 )
 
 const readyPath = "/ready"
@@ -34,7 +33,7 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func setupTestServer(t *testing.T, handler http.Handler) *adminClient {
 	t.Helper()
-	client, err := NewAdminClientForURL("http://"+ServerAddr, httptest.HTTPClient(handler))
+	client, err := NewAdminClientForURL("http://"+ServerAddr, httptest.NewTestServer(t, handler).Client())
 	require.NoError(t, err)
 	require.IsType(t, (*adminClient)(nil), client)
 	return client.(*adminClient)
@@ -247,9 +246,9 @@ func TestAdminClient_get(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				require.Equal(t, tt.expected, actual)
+				require.Equal(t, http.MethodGet, actualMethod)
+				require.Equal(t, tt.path, actualPath)
 			}
-			require.Equal(t, http.MethodGet, actualMethod)
-			require.Equal(t, tt.path, actualPath)
 		})
 	}
 
@@ -668,7 +667,7 @@ func TestNewAdminClient(t *testing.T) {
 				if tt.setup != nil {
 					tt.setup(t, adminAddressPath)
 				}
-				client, err := NewAdminClient(tt.ctx(t), httptest.HTTPClient(http.NotFoundHandler()), adminAddressPath)
+				client, err := NewAdminClient(tt.ctx(t), httptest.NewTestServer(t, http.NotFoundHandler()).Client(), adminAddressPath)
 				if tt.expectedErr != "" {
 					expectedErr := strings.ReplaceAll(tt.expectedErr, "$ADMIN_ADDRESS_PATH", adminAddressPath)
 					require.EqualError(t, err, expectedErr)
@@ -788,6 +787,7 @@ func TestAdminClient_AwaitReady_ReturnsLastErrorOnTimeout(t *testing.T) {
 		}))
 
 		err := client.AwaitReady(ctx, 100*time.Millisecond)
+		synctest.Wait()
 		expectedErr := fmt.Sprintf("error Envoy admin URL %s/ready: status_code=503,body:still not ready", client.baseURL)
 		require.EqualError(t, err, expectedErr)
 		require.Equal(t, 2, callCount)
