@@ -843,3 +843,49 @@ func TestAdminClient_AwaitReady_FirstPollOnFirstTick(t *testing.T) {
 		require.Equal(t, readyPath, actualPath)
 	})
 }
+
+func TestAdminClient_AwaitReady_ContextDoneDuringFirstPoll(t *testing.T) {
+	tests := []struct {
+		name        string
+		expectedErr error
+		newCtx      func(t *testing.T) (context.Context, func())
+	}{
+		{
+			name:        "returns context.Canceled when canceled during first poll",
+			expectedErr: context.Canceled,
+			newCtx: func(t *testing.T) (context.Context, func()) {
+				t.Helper()
+				ctx, cancel := context.WithCancel(t.Context())
+				t.Cleanup(cancel)
+				return ctx, cancel
+			},
+		},
+		{
+			name:        "returns context.DeadlineExceeded when deadline expires during first poll",
+			expectedErr: context.DeadlineExceeded,
+			newCtx: func(t *testing.T) (context.Context, func()) {
+				t.Helper()
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Millisecond)
+				t.Cleanup(cancel)
+				return ctx, func() {
+					time.Sleep(10 * time.Millisecond)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, trigger := tt.newCtx(t)
+				client := setupTestServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					trigger()
+					<-r.Context().Done()
+				}))
+
+				err := client.AwaitReady(ctx, 10*time.Millisecond)
+				require.ErrorIs(t, err, tt.expectedErr)
+			})
+		})
+	}
+}
