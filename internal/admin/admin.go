@@ -118,7 +118,10 @@ func (c *adminClient) AwaitReady(ctx context.Context, tickDuration time.Duration
 			if err := c.IsReady(ctx); err == nil {
 				return nil
 			} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return lastErr
+				if lastErr != nil {
+					return lastErr
+				}
+				return err
 			} else {
 				lastErr = err
 			}
