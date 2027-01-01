@@ -73,6 +73,13 @@ func initOpts(ctx context.Context, options ...api.RunOption) (*globals.GlobalOpt
 	}
 
 	if o.EnvoyPath == "" {
+		// api.EnvoyVersion may be a minor version, ex. "1.18": resolve it to its latest patch.
+		if mv := version.NewMinorVersion(ro.EnvoyVersion); mv != "" {
+			var err error
+			if o.EnvoyVersion, err = runtime.EnsurePatchVersion(ctx, o, mv); err != nil {
+				return nil, err
+			}
+		}
 		if err := runtime.EnsureEnvoyVersion(ctx, o); err != nil {
 			return nil, err
 		}
