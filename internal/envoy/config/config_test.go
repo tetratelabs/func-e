@@ -245,6 +245,69 @@ func TestFindAdminAddress(t *testing.T) {
 	}
 }
 
+func TestMergeAdmin(t *testing.T) {
+	adminYaml := "admin: {address: {socket_address: {address: '127.0.0.1', port_value: 0}}}"
+
+	tests := []struct {
+		name       string
+		configYaml string
+		expected   string
+	}{
+		{
+			name:       "empty",
+			configYaml: "",
+			expected:   adminYaml,
+		},
+		{
+			name:       "null",
+			configYaml: "null",
+			expected:   adminYaml,
+		},
+		{
+			name:       "block style keeps quotes and literals",
+			configYaml: "node:\n    id: \"1\"\n    cluster: |\n        a\n        b\n",
+			expected:   "node:\n    id: \"1\"\n    cluster: |\n        a\n        b\n" + adminYaml + "\n",
+		},
+		{
+			name:       "flow style",
+			configYaml: "{static_resources: {}}",
+			expected:   "{static_resources: {}, admin: {address: {socket_address: {address: '127.0.0.1', port_value: 0}}}}\n",
+		},
+		{
+			name:       "JSON",
+			configYaml: `{"node": {"id": "1"}}`,
+			expected:   `{"node": {"id": "1"}, admin: {address: {socket_address: {address: '127.0.0.1', port_value: 0}}}}` + "\n",
+		},
+		{
+			name:       "null admin",
+			configYaml: "admin:\nstatic_resources: {}",
+			expected:   adminYaml + "\nstatic_resources: {}\n",
+		},
+		{
+			name:       "admin without address keeps its other fields",
+			configYaml: "admin: {profile_path: /tmp/envoy.prof}",
+			expected:   "admin: {profile_path: /tmp/envoy.prof, address: {socket_address: {address: '127.0.0.1', port_value: 0}}}\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			merged, err := MergeAdmin(tt.configYaml, adminYaml)
+			require.NoError(t, err)
+			require.Equal(t, tt.expected, merged)
+
+			hostPort, err := FindAdminAddress("", merged)
+			require.NoError(t, err)
+			require.Equal(t, "127.0.0.1:0", hostPort)
+		})
+	}
+
+	t.Run("invalid YAML", func(t *testing.T) {
+		_, err := MergeAdmin("invalid: {yaml", adminYaml)
+		require.ErrorContains(t, err, "failed to unmarshal YAML")
+	})
+}
+
 func TestFindAdminAddressFromArgs(t *testing.T) {
 	testdataDir := testDataPath(t)
 

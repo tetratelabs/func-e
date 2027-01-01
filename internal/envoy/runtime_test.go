@@ -6,8 +6,10 @@ package envoy
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,6 +23,9 @@ func TestEnsureAdminAddress(t *testing.T) {
 	runAdminAddressPath := filepath.Join(runDir, "admin-address.txt")
 	adminYaml := "admin: {address: {socket_address: {address: '127.0.0.1', port_value: 9901}}}"
 	noAdminYaml := "static_resources: {}"
+	mergedYaml := noAdminYaml + "\n" + adminEphemeralConfig + "\n"
+	noAdminPath := filepath.Join(runDir, "no-admin.yaml")
+	require.NoError(t, os.WriteFile(noAdminPath, []byte(noAdminYaml), 0o600))
 	tests := []struct {
 		name                     string
 		args                     []string
@@ -76,7 +81,70 @@ func TestEnsureAdminAddress(t *testing.T) {
 			name:                     "inserts generated admin args before ignore-rest",
 			args:                     []string{"--config-yaml", noAdminYaml, "--", "--log-level", "debug"},
 			expectedAdminAddressPath: runAdminAddressPath,
-			expectedArgs:             []string{"--config-yaml", noAdminYaml, "--config-yaml", adminEphemeralConfig, "--admin-address-path", runAdminAddressPath, "--", "--log-level", "debug"},
+			expectedArgs:             []string{"--config-yaml", mergedYaml, "--admin-address-path", runAdminAddressPath, "--", "--log-level", "debug"},
+			expectedLogs:             "configuring ephemeral admin server\n",
+		},
+		{
+			name:                     "merges generated admin into equals-form config yaml",
+			args:                     []string{"--config-yaml=" + noAdminYaml},
+			expectedAdminAddressPath: runAdminAddressPath,
+			expectedArgs:             []string{"--config-yaml=" + mergedYaml, "--admin-address-path", runAdminAddressPath},
+			expectedLogs:             "configuring ephemeral admin server\n",
+		},
+		{
+			name:                     "adds generated admin as config yaml when there is only a config path",
+			args:                     []string{"-c", noAdminPath},
+			expectedAdminAddressPath: runAdminAddressPath,
+			expectedArgs:             []string{"-c", noAdminPath, "--config-yaml", adminEphemeralConfig, "--admin-address-path", runAdminAddressPath},
+			expectedLogs:             "configuring ephemeral admin server\n",
+		},
+		{
+			name:                     "merges generated admin into config yaml when there is also a config path",
+			args:                     []string{"--config-yaml", noAdminYaml, "-c", noAdminPath},
+			expectedAdminAddressPath: runAdminAddressPath,
+			expectedArgs:             []string{"--config-yaml", mergedYaml, "-c", noAdminPath, "--admin-address-path", runAdminAddressPath},
+			expectedLogs:             "configuring ephemeral admin server\n",
+		},
+		{
+			name:                     "replaces empty config yaml after a config path",
+			args:                     []string{"-c", noAdminPath, "--config-yaml", ""},
+			expectedAdminAddressPath: runAdminAddressPath,
+			expectedArgs:             []string{"-c", noAdminPath, "--config-yaml", adminEphemeralConfig, "--admin-address-path", runAdminAddressPath},
+			expectedLogs:             "configuring ephemeral admin server\n",
+		},
+		{
+			name:                     "keeps caller-provided admin path after an empty config yaml",
+			args:                     []string{"-c", noAdminPath, "--config-yaml", "", "--admin-address-path", "/tmp/admin.txt"},
+			expectedAdminAddressPath: "/tmp/admin.txt",
+			expectedArgs:             []string{"-c", noAdminPath, "--config-yaml", adminEphemeralConfig, "--admin-address-path", "/tmp/admin.txt"},
+			expectedLogs:             "configuring ephemeral admin server\n",
+		},
+		{
+			name:                     "inserts admin path before ignore-rest after an empty equals-form config yaml",
+			args:                     []string{"-c", noAdminPath, "--config-yaml=", "--", "--log-level", "debug"},
+			expectedAdminAddressPath: runAdminAddressPath,
+			expectedArgs:             []string{"-c", noAdminPath, "--config-yaml=" + adminEphemeralConfig, "--admin-address-path", runAdminAddressPath, "--", "--log-level", "debug"},
+			expectedLogs:             "configuring ephemeral admin server\n",
+		},
+		{
+			name:                     "keeps caller-provided admin path after an empty config path",
+			args:                     []string{"--config-yaml", noAdminYaml, "-c", "", "--admin-address-path", "/tmp/admin.txt"},
+			expectedAdminAddressPath: "/tmp/admin.txt",
+			expectedArgs:             []string{"--config-yaml", mergedYaml, "-c", "", "--admin-address-path", "/tmp/admin.txt"},
+			expectedLogs:             "configuring ephemeral admin server\n",
+		},
+		{
+			name:                     "merges generated admin into config yaml after an empty config path",
+			args:                     []string{"-c", "", "--config-yaml", noAdminYaml},
+			expectedAdminAddressPath: runAdminAddressPath,
+			expectedArgs:             []string{"-c", "", "--config-yaml", mergedYaml, "--admin-address-path", runAdminAddressPath},
+			expectedLogs:             "configuring ephemeral admin server\n",
+		},
+		{
+			name:                     "merges generated admin into config yaml after an empty equals-form config path",
+			args:                     []string{"--config-path=", "--config-yaml", noAdminYaml},
+			expectedAdminAddressPath: runAdminAddressPath,
+			expectedArgs:             []string{"--config-path=", "--config-yaml", mergedYaml, "--admin-address-path", runAdminAddressPath},
 			expectedLogs:             "configuring ephemeral admin server\n",
 		},
 		{
@@ -102,8 +170,10 @@ func TestEnsureAdminAddress(t *testing.T) {
 				fmt.Fprintf(&logBuf, format+"\n", args...)
 			}
 
-			adminAddressPath, args, err := ensureAdminAddress(logf, runDir, tt.args)
+			argsIn := slices.Clone(tt.args)
+			adminAddressPath, args, err := ensureAdminAddress(logf, runDir, argsIn)
 			require.NoError(t, err)
+			require.Equal(t, tt.args, argsIn, "caller's args should not change")
 
 			require.Equal(t, tt.expectedAdminAddressPath, adminAddressPath)
 			require.Equal(t, tt.expectedArgs, args)
