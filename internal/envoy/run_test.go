@@ -118,6 +118,15 @@ func TestRuntime_Run_StartupHook(t *testing.T) {
 				"--config-yaml", "admin: {address: {socket_address: {address: '127.0.0.1', port_value: 0}}}",
 			},
 		},
+		{
+			name: "startup hook succeeds when config yaml has no admin",
+			startupHook: func(_ context.Context, _ internalapi.AdminClient, _ string) error {
+				logToOutput("startup hook executed successfully")
+				return nil
+			},
+			expectedLog: "startup hook executed successfully",
+			envoyArgs:   []string{"--config-yaml", "static_resources: {}"},
+		},
 	}
 
 	for _, tt := range tests {

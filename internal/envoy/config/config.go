@@ -165,6 +165,52 @@ func FindAdminAddressFromArgs(args []string) (string, error) {
 	return FindAdminAddress(configPath, configYaml)
 }
 
+// MergeAdmin returns configYaml with the admin fields of adminYaml set on top.
+//
+// Envoy accepts --config-yaml only once, so an admin server can't be added with
+// a second one when the user already passed their own.
+func MergeAdmin(configYaml, adminYaml string) (string, error) {
+	var doc, adminDoc yaml.Node
+	if err := yaml.Unmarshal([]byte(configYaml), &doc); err != nil {
+		return "", fmt.Errorf("failed to unmarshal YAML: %w", err)
+	}
+	if err := yaml.Unmarshal([]byte(adminYaml), &adminDoc); err != nil {
+		return "", fmt.Errorf("failed to unmarshal admin YAML: %w", err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return adminYaml, nil // empty or null config
+	}
+
+	from := mappingValue(adminDoc.Content[0], "admin")
+	to := mappingValue(doc.Content[0], "admin")
+	if to.Kind == yaml.MappingNode {
+		// Replace whole fields, as address is a oneof: Envoy rejects two kinds.
+		for i := 0; i < len(from.Content); i += 2 {
+			*mappingValue(to, from.Content[i].Value) = *from.Content[i+1]
+		}
+	} else {
+		*to = *from
+	}
+
+	merged, err := yaml.Marshal(&doc)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal YAML: %w", err)
+	}
+	return string(merged), nil
+}
+
+// mappingValue returns the value of key in the mapping, adding it if absent.
+func mappingValue(mapping *yaml.Node, key string) *yaml.Node {
+	for i := 0; i < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	value := &yaml.Node{}
+	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, value)
+	return value
+}
+
 func parseListenersFromYAML(yamlString string) (admin string, listeners []Listener, err error) {
 	cfg := config{StaticResources: &staticResources{}} // prevent nils
 	err = yaml.Unmarshal([]byte(yamlString), &cfg)

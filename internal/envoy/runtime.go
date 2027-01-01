@@ -77,9 +77,11 @@ func (r *Runtime) String() string {
 }
 
 // ensureAdminAddress ensures there is an admin server in the args adds
-// configYamlFlag of adminEphemeralConfig if there is none. Next, we add
-// adminAddressPathFlag if not already set. This allows reading back the admin
-// address later regardless of whether the admin server is ephemeral or not.
+// configYamlFlag of adminEphemeralConfig if there is none. If the args already
+// have configYamlFlag, its value is merged instead, as Envoy fails when the flag
+// is repeated. Next, we add adminAddressPathFlag if not already set. This allows
+// reading back the admin address later regardless of whether the admin server is
+// ephemeral or not.
 //
 // Note: If adminAddressPathFlag is backfilled, it will be to the
 // globals.RunOpts RunDir, which is mutable.
@@ -87,6 +89,7 @@ func ensureAdminAddress(logf LogFunc, runDir string, argsIn []string) (adminAddr
 	args = argsIn
 	var hasConfig bool
 	insertAt := len(args)
+	configYamlAt := -1 // index of the arg holding the config YAML, if any
 ARGS:
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -94,27 +97,21 @@ ARGS:
 		case arg == "--":
 			insertAt = i
 			break ARGS
-		case arg == "-c" || arg == "--config-path" || arg == configYamlFlag:
+		case arg == "-c" || arg == "--config-path":
+			i++
+			// Envoy ignores an empty config value, so keep looking at the other args.
+			hasConfig = hasConfig || i < len(args) && args[i] != ""
+		case strings.HasPrefix(arg, "--config-path="):
+			hasConfig = hasConfig || arg != "--config-path="
+		case arg == configYamlFlag:
 			i++
 			if i < len(args) {
-				if args[i] != "" {
-					hasConfig = true
-					continue
-				}
+				configYamlAt = i
+				hasConfig = hasConfig || args[i] != ""
 			}
-			break ARGS
-		case strings.HasPrefix(arg, "--config-path="):
-			if strings.TrimPrefix(arg, "--config-path=") != "" {
-				hasConfig = true
-				continue
-			}
-			break ARGS
 		case strings.HasPrefix(arg, configYamlFlag+"="):
-			if strings.TrimPrefix(arg, configYamlFlag+"=") != "" {
-				hasConfig = true
-				continue
-			}
-			break ARGS
+			configYamlAt = i
+			hasConfig = hasConfig || arg != configYamlFlag+"="
 		case arg == adminAddressPathFlag:
 			i++
 			if i >= len(args) || args[i] == "" {
@@ -139,8 +136,20 @@ ARGS:
 		logf("failed to find admin address: %s", err)
 	} else if adminAddress == "" {
 		logf("configuring ephemeral admin server")
-		args = slices.Insert(args, insertAt, configYamlFlag, adminEphemeralConfig)
-		insertAt += 2
+		if configYamlAt == -1 {
+			args = slices.Insert(args, insertAt, configYamlFlag, adminEphemeralConfig)
+			insertAt += 2
+		} else {
+			configYaml, isEquals := strings.CutPrefix(args[configYamlAt], configYamlFlag+"=")
+			if configYaml, err = config.MergeAdmin(configYaml, adminEphemeralConfig); err != nil {
+				return "", args, err
+			}
+			if isEquals {
+				configYaml = configYamlFlag + "=" + configYaml
+			}
+			args = slices.Clone(args) // don't change the caller's args
+			args[configYamlAt] = configYaml
+		}
 	}
 
 	if adminAddressPath == "" {
